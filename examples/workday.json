@@ -1,0 +1,20 @@
+{
+  "open": {
+    "session_id": "show",
+    "gates": ["east", "west"],
+    "direction": {"entrance": "east", "exit": "west"}
+  },
+  "admissions": [
+    {"session_id": "show", "gate": "east", "request_id": "a-jia", "visitor_id": "甲"},
+    {"session_id": "show", "gate": "east", "request_id": "a-cong", "visitor_id": "丙"}
+  ],
+  "departures": [
+    {"session_id": "show", "gate": "west", "request_id": "d-cong"},
+    {"session_id": "show", "gate": "west", "request_id": "d-jia"}
+  ],
+  "empty": {
+    "session_id": "empty",
+    "gates": ["east", "west"],
+    "direction": {"entrance": "east", "exit": "west"}
+  }
+}
