@@ -16,6 +16,9 @@ from departure.register import register_departure
 from departure.validation import DepartureConflict
 from reconcile.eligibility import ReconciliationStatus
 from reconcile.pending import build_pending_view, get_pending
+from reversal.application import ReversalNotFound, apply_reversal, get_reversal
+from reversal.ledger import initialize_entry_reversal, initialize_exit_reversal
+from reversal.requests import ReversalConflict, ReversalRequestInvalid, parse_reversal_body
 from session.configuration import InvalidConfiguration, is_identifier
 from session.lifecycle import SessionNotFound, initialize_sessions
 from session.opening import SessionConflict, open_session
@@ -47,8 +50,11 @@ def build_service(databases: PortDatabases, key: bytes) -> CorridorService:
         raise ValueError('ticket key must contain at least 32 bytes')
     initialize_databases(
         databases,
-        entry_initializers=(initialize_sessions, initialize_admissions, initialize_reports),
-        exit_initializers=(initialize_departures,),
+        entry_initializers=(
+            initialize_sessions, initialize_admissions, initialize_reports,
+            initialize_entry_reversal,
+        ),
+        exit_initializers=(initialize_departures, initialize_exit_reversal),
     )
     return CorridorService(databases, key)
 
@@ -94,6 +100,18 @@ def dispatch_request(
             return 200, register_departure(databases, service.ticket_key, **fields).as_dict()
 
         parts = path.split('/')
+        if len(parts) == 5 and parts[:2] == ['', 'sessions'] and parts[3] == 'reversal':
+            session_id, reversal_id = parts[2], parts[4]
+            if not is_identifier(session_id) or not is_identifier(reversal_id):
+                return 400, {'error': 'invalid_reversal_identifier'}
+            if method == 'GET':
+                view = get_reversal(databases, session_id, reversal_id)
+            elif method == 'POST':
+                direction = parse_reversal_body(payload)
+                view = apply_reversal(databases, session_id, reversal_id, direction)
+            else:
+                return 404, {'error': 'route_not_found'}
+            return (202 if view['status'] == 'awaiting_clearance' else 200), view
         if len(parts) != 4 or parts[:2] != ['', 'sessions']:
             return 404, {'error': 'route_not_found'}
         session_id, action = parts[2:]
@@ -118,10 +136,12 @@ def dispatch_request(
                 return 404, {'error': 'summary_not_filed'}
             return 200, summary
         return 404, {'error': 'route_not_found'}
-    except (InvalidConfiguration, InvalidRequest) as error:
+    except (InvalidConfiguration, InvalidRequest, ReversalRequestInvalid) as error:
         return 400, {'error': str(error)}
-    except (SessionConflict, AdmissionConflict, DepartureConflict) as error:
+    except (SessionConflict, AdmissionConflict, DepartureConflict, ReversalConflict) as error:
         return 409, {'error': str(error)}
+    except ReversalNotFound:
+        return 404, {'error': 'reversal_not_found'}
     except SessionNotFound:
         return 404, {'error': 'session_not_found'}
     except StoreUnavailable:
